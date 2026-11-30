@@ -29,7 +29,6 @@ interface Sources {
     recordings(from: number, to: number): Promise<Recording[]>;
     completedBeforeJoin?: Set<string>;
     completed?(key: string, time: number): void;
-    snapshotHistory(from: number, to: number): Promise<Recording[]>;
 }
 
 export function serveMotionStream(client: Socket, ffmpeg: string, sources: Sources, logger: Console,
@@ -55,34 +54,30 @@ export function serveMotionStream(client: Socket, ffmpeg: string, sources: Sourc
     let fetching = false;
     let waitingForSnapshot = false;
     let latestSnapshot = joined;
-    let archiveRetry = 0;
-    let lastStill = frame;
-
-    async function history(kind: string, list: Sources['recordings']) {
-        const now = Date.now();
-        const from = Math.max(joined - 30 * 60_000, now - 60 * 60_000);
-        if (kind === 'snapshots' && now < archiveRetry) return;
-        try {
-            for (const item of await list(from, now)) {
-                const key = kind + '-' + item.id;
-                if (!closed && item.url && item.time >= from && !played.has(key) && !sources.completedBeforeJoin?.has(key))
-                    queue.set(key, { key, time: item.time, input: item.url, stills: kind === 'snapshots' });
-            }
-        } catch (error) {
-            const status = error?.response?.statusCode || error?.response?.status;
-            if (kind === 'snapshots' && [403, 404, 405].includes(status)) archiveRetry = now + 60 * 60_000;
-            logger.warn('Ring history request failed', kind, status || error?.name);
-        }
+    let newestStillTime = -Infinity;
+    function offerStill(time: number, input: Buffer) {
+        if (closed || time <= newestStillTime) return;
+        newestStillTime = time;
+        queue.set('still', { key: 'still', time, input, stills: true });
     }
+
+    let lastStill = frame;
 
     async function poll() {
         if (polling || closed) return;
         polling = true;
+        const now = Date.now();
+        const from = Math.max(joined - 30 * 60_000, now - 60 * 60_000);
         try {
-            await Promise.all([history('motion', sources.recordings), history('snapshots', sources.snapshotHistory)]);
-            const cutoff = Date.now() - 60 * 60_000;
+            for (const item of await sources.recordings(from, now)) {
+                const key = 'motion-' + item.id;
+                if (!closed && item.url && item.time >= from && !played.has(key) && !sources.completedBeforeJoin?.has(key))
+                    queue.set(key, { key, time: item.time, input: item.url, stills: false });
+            }
             for (const [key, time] of played)
-                if (time < cutoff) played.delete(key);
+                if (time < now - 60 * 60_000) played.delete(key);
+        } catch (error) {
+            logger.warn('Ring recording history request failed', error?.response?.statusCode || error?.name);
         } finally {
             polling = false;
         }
@@ -94,7 +89,7 @@ export function serveMotionStream(client: Socket, ffmpeg: string, sources: Sourc
         const time = Date.now();
         try {
             const input = await sources.snapshot();
-            if (!closed) queue.set(String(time), { key: String(time), time, input, stills: true });
+            offerStill(Number((input as Buffer & { timeMillis?: number }).timeMillis) || time, input);
         } catch {
             logger.warn('Ring snapshot unavailable');
         } finally {
@@ -109,8 +104,7 @@ export function serveMotionStream(client: Socket, ffmpeg: string, sources: Sourc
             const image = await sources.nextSnapshot(latestSnapshot);
             if (!closed && image && image.time > latestSnapshot) {
                 latestSnapshot = image.time;
-                const key = 'still-' + image.time;
-                queue.set(key, { key, ...image, stills: true });
+                offerStill(image.time, image.input);
             }
         } catch {
             // A long poll can time out with no new image. The periodic JPEG fetch
@@ -128,7 +122,6 @@ export function serveMotionStream(client: Socket, ffmpeg: string, sources: Sourc
             const args = typeof item.input === 'string'
                 ? [...(/^https?:/.test(item.input) ? ['-rw_timeout', '15000000'] : []), '-i', item.input]
                 : ['-f', 'image2pipe', '-i', 'pipe:0'];
-            // Give each archived snapshot a full second on the output clock.
             const filter = item.stills ? scale : 'fps=' + fps + ':eof_action=pass,' + scale;
             child = spawn(ffmpeg, ['-nostdin', '-v', 'error', ...args, '-map', '0:v:0', '-an',
                 '-vf', filter, '-vsync', '0', '-threads', '1', '-pix_fmt', 'yuv420p',
@@ -160,16 +153,20 @@ export function serveMotionStream(client: Socket, ffmpeg: string, sources: Sourc
                 }
             }
             if (!await done || !frames) throw new Error('decode failed');
-            played.set(item.key, item.time);
-            if (!jpeg) sources.completed?.(item.key, item.time);
-            queue.delete(item.key);
+            if (!jpeg) {
+                played.set(item.key, item.time);
+                sources.completed?.(item.key, item.time);
+                queue.delete(item.key);
+            }
             retryAt.delete(item.key);
             logger.log(jpeg ? 'Injected Ring snapshot' : 'Injected Ring archive', jpeg ? '' : item.key.split('-')[0], frames);
         } catch {
             if (!closed) {
                 logger.warn('Ring media decode failed', jpeg ? 'snapshot' : 'archive');
-                if (jpeg || Date.now() - item.time > 60 * 60_000) queue.delete(item.key);
-                else retryAt.set(item.key, Date.now() + pollMs);
+                if (!jpeg) {
+                    if (Date.now() - item.time > 60 * 60_000) queue.delete(item.key);
+                    else retryAt.set(item.key, Date.now() + pollMs);
+                }
             }
         } finally {
             child?.kill('SIGKILL');
@@ -188,7 +185,10 @@ export function serveMotionStream(client: Socket, ffmpeg: string, sources: Sourc
         if (!playing) {
             const next = [...queue.values()].filter(item => (retryAt.get(item.key) || 0) <= Date.now())
                 .sort((a, b) => a.time - b.time)[0];
-            if (next) void play(next);
+            if (next) {
+                if (next.stills) queue.delete(next.key);
+                void play(next);
+            }
         }
     }, 1000 / fps);
     const nextTimer = setInterval(nextSnapshot, 10_000);

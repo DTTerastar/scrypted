@@ -32,7 +32,6 @@ test('idle snapshots and motion share a decodable H.264 timeline', async () => {
             { id: 'a', time: start + 1, url: first },
             { id: 'b', time: start + 2, url: second },
         ] : [],
-        snapshotHistory: async () => [],
     }, { log: (...args) => messages.push(args), warn: console.warn }, 100, 2100));
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');

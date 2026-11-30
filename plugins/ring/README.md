@@ -13,8 +13,7 @@ Every 30 seconds it checks Ring history for motion and doorbell clips. Frigate
 receives each clip at playback time, after Ring publishes it. On startup the
 reader checks the past 30 minutes. Completed archive IDs are stored per camera.
 Current snapshot requests and next-image checks continue during playback.
-Available snapshot archive segments also enter the queue. Ring may deny access
-to the historical snapshot endpoint even when current JPEGs are available.
+During clip playback only the newest pending JPEG is kept.
 
 A single 1280×720 H.264 encoder emits ten frames per second across source
 changes. The last decoded still fills idle time. The stream starts black until

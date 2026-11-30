@@ -155,21 +155,6 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
                     .map(event => ({ id: event.ding_id, time: Number(new Date(event.created_at)),
                         url: event.hq_url || event.untranscoded_url || event.lq_url }));
             },
-            snapshotHistory: async (from, to) => {
-                const items = [];
-                let start = from;
-                while (start < to) {
-                    const page = await this.camera.getPeriodicalFootage({ startAtMs: start, endAtMs: to });
-                    for (const item of page.data || []) {
-                        if (!item.deleted && item.url && item.end_ms <= to)
-                            items.push({ id: String(item.start_ms), time: item.start_ms, url: item.url });
-                    }
-                    const next = Number(page.meta?.pagination_key);
-                    if (!(next > start && next < to)) break;
-                    start = next;
-                }
-                return items;
-            },
         }, this.console)).catch(() => {});
         return mediaManager.createFFmpegMediaObject({
             url: input.url, container: 'mpegts', mediaStreamOptions: motionStreamOptions,
