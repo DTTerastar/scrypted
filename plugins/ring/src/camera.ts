@@ -13,6 +13,8 @@ import { SrtcpSession } from '../../../external/werift/packages/rtp/src/srtp/srt
 import { BasicPeerConnection, CameraData, clientApi, isStunMessage, RingBaseApi, RingCamera, RtpDescription, rxjs, SimpleWebRtcSession, SipSession, StreamingSession, VideoSearchResult } from './ring-client-api';
 import { encodeSrtpOptions, getPayloadType, getSequenceNumber, isRtpMessagePayloadType } from './srtp-utils';
 
+import { motionStreamOptions, serveMotionStream } from './motion-stream';
+
 const STREAM_TIMEOUT = 120000;
 const { deviceManager, mediaManager, systemManager } = sdk;
 
@@ -89,7 +91,7 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
     picturePromise: RefreshPromise<Buffer>;
     videoClips = new Map<string, VideoSearchResult>();
 
-    constructor(public api: RingBaseApi, nativeId: string, camera: RingCamera) {
+    constructor(public api: RingBaseApi, nativeId: string, camera: RingCamera, private legacyStream: boolean) {
         super(nativeId);
         this.camera = camera;
         this.motionDetected = false;
@@ -248,6 +250,26 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
     }
 
     async getVideoStream(options?: RequestMediaStreamOptions): Promise<MediaObject> {
+
+        if (options?.id === motionStreamOptions.id) {
+            const ffmpeg = await mediaManager.getFFmpegPath();
+            const input = await listenZeroSingleClient('127.0.0.1');
+            input.clientPromise.then(client => serveMotionStream(client, ffmpeg, {
+                motion: () => this.motionDetected === true,
+                snapshot: () => this.getRingSnapshot(),
+                live: async () => {
+                    const device = systemManager.getDeviceById<VideoCamera>(this.id);
+                    const stream = await device.getVideoStream({ id: 'webrtc' });
+                    return mediaManager.convertMediaObjectToJSON<FFmpegInput>(stream, ScryptedMimeTypes.FFmpegInput);
+                },
+            }, this.console)).catch(() => {});
+            return mediaManager.createFFmpegMediaObject({
+                url: input.url, container: 'mpegts', mediaStreamOptions: motionStreamOptions,
+                inputArguments: ['-f', 'mpegts', '-i', input.url],
+            });
+        }
+        if (!this.legacyStream)
+            return systemManager.getDeviceById<VideoCamera>(this.id).getVideoStream({ id: 'webrtc' });
 
         if (options?.metadata?.refreshAt) {
             if (!this.currentMedia?.mediaStreamOptions)
@@ -491,7 +513,8 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
 
     async getVideoStreamOptions(): Promise<ResponseMediaStreamOptions[]> {
         return [
-            this.getSipMediaStreamOptions(),
+            ...(this.legacyStream ? [this.getSipMediaStreamOptions()] : []),
+            motionStreamOptions,
         ]
     }
 
@@ -654,7 +677,7 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
         try {
             if (realDevice.interfaces.includes(ScryptedInterface.VideoCamera)) {
                 const msos = await realDevice.getVideoStreamOptions();
-                const prebuffered: RequestMediaStreamOptions = msos.find(mso => mso.prebuffer);
+                const prebuffered: RequestMediaStreamOptions = msos.find(mso => mso.prebuffer && mso.id !== motionStreamOptions.id);
                 if (prebuffered) {
                     prebuffered.refresh = false;
                     return realDevice.getVideoStream(prebuffered);
@@ -662,6 +685,10 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
             }
         } catch (e) { }
 
+        return mediaManager.createMediaObject(await this.getRingSnapshot(), 'image/jpeg');
+    }
+
+    private async getRingSnapshot(): Promise<Buffer> {
         let buffer: Buffer;
 
         // watch for snapshot being blocked due to live stream
@@ -690,7 +717,7 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
             });
         }
 
-        return mediaManager.createMediaObject(buffer, 'image/jpeg');
+        return buffer;
     }
 
     async getPictureOptions(): Promise<PictureOptions[]> {

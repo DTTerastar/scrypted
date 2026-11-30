@@ -4,7 +4,22 @@ The Ring Plugin bridges compatible Ring Cameras in Scrypted to HomeKit.
 
 ## Notes
 
-Do not enable prebuffer on Ring cameras and doorbells.
+The fork adds a video-only **Motion and Snapshots** stream for a continuously connected
+NVR. Select only this stream under Rebroadcast → Prebuffered Streams. Use its RTSP
+Rebroadcast URL for the NVR. Keep **WebRTC** as the default for interactive live view.
+
+While the NVR feed is in use, the plugin reads Ring's native snapshot API every three
+minutes. Ring can return a cached image. Native motion opens the WebRTC stream. When
+motion clears, the plugin closes its live reader and requests a new still. If a source
+is slow or unavailable the encoder holds its last frame. The initial frame is black
+until the first image arrives.
+
+Both sources pass through one 1280×720, 10 fps H.264 encoder with two-second keyframes.
+This gives the NVR a continuous timeline across source changes. It adds a local encode
+workload and trades resolution and audio for a stable video feed. Network loss before
+the Ring decoder can still affect the picture.
+
+Keep prebuffer disabled for the separate **WebRTC** and **SIP** streams.
   * The persistent live stream will cause motion event delivery to stop functioning.
   * The persistent live stream will drain the battery faster than it can charge.
   * The persistent live stream will also count against ISP bandwidth limits.

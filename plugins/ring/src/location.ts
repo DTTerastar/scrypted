@@ -189,12 +189,11 @@ export class RingLocationDevice extends ScryptedDeviceBase implements DeviceProv
             const nativeId = camera.id.toString();
             const interfaces = [
                 ScryptedInterface.Camera,
+                ScryptedInterface.VideoCamera,
                 ScryptedInterface.MotionSensor,
                 ScryptedInterface.RTCSignalingChannel,
             ];
             if (!camera.isRingEdgeEnabled) {
-                if (this.plugin.settingsStorage.values.legacyRtspStream)
-                    interfaces.push(ScryptedInterface.VideoCamera);
                 interfaces.push(
                     ScryptedInterface.Intercom,
                     ScryptedInterface.VideoClips,
@@ -340,7 +339,7 @@ export class RingLocationDevice extends ScryptedDeviceBase implements DeviceProv
                 const device = new RingSwitch(nativeId, this.locationDevices.get(nativeId) as RingDevice);
                 this.devices.set(nativeId, device);
             } else {
-                const device = new RingCameraDevice(this.plugin.api, nativeId, this.locationDevices.get(nativeId) as RingCamera);
+                const device = new RingCameraDevice(this.plugin.api, nativeId, this.locationDevices.get(nativeId) as RingCamera, this.plugin.settingsStorage.values.legacyRtspStream);
                 this.devices.set(nativeId, device);
             }
         }
