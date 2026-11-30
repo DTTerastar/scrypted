@@ -35,7 +35,7 @@ export function serveMotionStream(client: Socket, ffmpeg: string, sources: Sourc
         '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
         '-bf', '0', '-f', 'mpegts', '-muxdelay', '0', 'pipe:1',
     ], { stdio: ['pipe', 'pipe', 'ignore'] });
-    let frame = Buffer.alloc(frameBytes, 128);
+    let frame: Buffer = Buffer.alloc(frameBytes, 128);
     frame.fill(16, 0, width * height);
     let closed = false;
     let live = false;
