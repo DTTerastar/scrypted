@@ -9,9 +9,11 @@ NVR. Select only this stream under Rebroadcast → Prebuffered Streams. Use its 
 Rebroadcast URL for the NVR. Keep **WebRTC** as the default for interactive live view.
 
 While the NVR feed is in use, the plugin reads Ring's native snapshot API every three
-minutes. Ring can return a cached image. Native motion opens the WebRTC stream. When
-motion clears, the plugin closes its live reader and requests a new still. If a source
-is slow or unavailable the encoder holds its last frame. The initial frame is black
+minutes. Ring can return a cached image. Native motion opens the WebRTC stream. After motion clears,
+the plugin keeps its live reader for 90 seconds to cover short gaps in Ring's
+motion notifications. Another trigger extends that window. It then restores the
+last decoded idle snapshot and gives the cloud call 12 seconds to disconnect
+before requesting a new still. If a still refresh fails, the encoder keeps the cached still and retries. The initial frame is black
 until the first image arrives.
 
 Both sources pass through one 1280×720, 10 fps H.264 encoder with two-second keyframes.

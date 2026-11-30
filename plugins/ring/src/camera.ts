@@ -699,6 +699,7 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
                     responseType: 'buffer',
                     searchParams: {
                         extras: 'force',
+                        'max-wait-ms': 8000,
                     },
                     headers: {
                         accept: 'image/jpeg',
@@ -706,10 +707,13 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
                     allowNoResponse: true,
                 });
             } catch (e) {
-                this.console.error('snapshot failed, falling back to cache');
+                const status = e?.response?.statusCode ?? e?.response?.status;
+                this.console.warn('Fresh Ring snapshot failed; trying cached image', typeof status === 'number' ? status : '');
             }
         }
-        if (!buffer) {
+        const completeJpeg = (data: Buffer) => data?.length >= 4 && data.readUInt16BE(0) === 0xffd8
+            && data.lastIndexOf(Buffer.from([0xff, 0xd9])) >= 2;
+        if (!completeJpeg(buffer)) {
             buffer = await this.api.restClient.request({
                 url: clientApi(`snapshots/image/${this.camera.id}`),
                 responseType: 'buffer',
@@ -717,6 +721,8 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
             });
         }
 
+        if (!completeJpeg(buffer))
+            throw new Error('Ring returned no complete snapshot');
         return buffer;
     }
 

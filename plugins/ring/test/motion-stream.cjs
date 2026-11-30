@@ -15,12 +15,12 @@ test('idle snapshots and motion share a decodable H.264 timeline', async () => {
         '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1']);
     const server = net.createServer(socket => serveMotionStream(socket, 'ffmpeg', {
         motion: () => moving,
-        snapshot: async () => { snapshots++; return jpeg; },
+        snapshot: async () => { if (++snapshots === 2) throw Error('snapshot temporarily unavailable'); return jpeg; },
         live: async () => {
             liveStarts++;
-            return { inputArguments: ['-re', '-f', 'lavfi', '-i', 'color=gray:s=640x480:r=10'] };
+            return { inputArguments: ['-re', '-f', 'lavfi', '-i', 'color=' + (liveStarts === 1 ? 'gray' : 'black') + ':s=640x480:r=10'] };
         },
-    }, console));
+    }, console, 600));
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const client = net.connect(server.address().port, '127.0.0.1');
@@ -32,8 +32,18 @@ test('idle snapshots and motion share a decodable H.264 timeline', async () => {
         moving = true;
         await wait(2300);
         moving = false;
-        await wait(2300);
+        // A brief gap in Ring notifications should not tear down the cloud call.
+        await wait(250);
+        moving = true;
+        await wait(350);
         assert.equal(liveStarts, 1);
+        moving = false;
+        await wait(14000);
+        moving = true;
+        await wait(2300);
+        moving = false;
+        await wait(1500);
+        assert.equal(liveStarts, 2);
         assert.equal(snapshots, 2);
         const input = Buffer.concat(chunks);
         const pixels = execFileSync('ffmpeg', ['-v', 'error', '-xerror', '-f', 'mpegts', '-i', 'pipe:0',
@@ -41,7 +51,10 @@ test('idle snapshots and motion share a decodable H.264 timeline', async () => {
         assert.ok(pixels.length >= 50);
         const firstWhite = pixels.findIndex(p => p > 230);
         const gray = pixels.findIndex((p, i) => i > firstWhite && p > 90 && p < 160);
-        assert.ok(firstWhite >= 0 && gray > firstWhite && pixels.subarray(gray + 1).some(p => p > 230));
+        const restored = pixels.findIndex((p, i) => i > gray && p > 230);
+        const secondLive = pixels.findIndex((p, i) => i > restored && p < 10);
+        assert.ok(firstWhite >= 0 && gray > firstWhite && restored > gray && secondLive > restored);
+        assert.ok(pixels.subarray(secondLive + 1).some(p => p > 230));
         const { frames } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-f', 'mpegts',
             '-show_entries', 'frame=pts_time', '-of', 'json', 'pipe:0'], { input }));
         for (let i = 1; i < frames.length; i++)
